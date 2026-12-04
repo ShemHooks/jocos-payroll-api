@@ -2,7 +2,7 @@
 
 namespace App\Models\Hris;
 
-use App\Models\EmployeeAppointmentApproval;
+use App\Models\Appointment as PayrollAppointment;
 use App\Models\HrisSyncRequest;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -157,23 +157,46 @@ class Appointment extends HrisModel
         );
     }
 
-    public function payrollApprovals(): HasMany
+    /**
+     * All local payroll versions originating
+     * from this HRIS appointment.
+     */
+    public function payrollAppointments(): HasMany
     {
         return $this->hasMany(
-            EmployeeAppointmentApproval::class,
+            PayrollAppointment::class,
             'hris_appointment_id',
             'id'
         );
     }
 
-    public function currentPayrollApprovals(): HasMany
+    /**
+     * Accounting-approved local appointment versions.
+     */
+    public function approvedPayrollAppointments(): HasMany
     {
-        return $this->payrollApprovals()
-            ->where('is_current', true)
-            ->where(
-                'status',
-                EmployeeAppointmentApproval::STATUS_APPROVED
-            );
+        return $this->payrollAppointments()
+            ->approved();
+    }
+
+    /**
+     * Local appointment versions currently
+     * applicable to payroll.
+     */
+    public function activePayrollAppointments(): HasMany
+    {
+        return $this->payrollAppointments()
+            ->active();
+    }
+
+    /**
+     * Approved local appointments awaiting activation.
+     */
+    public function scheduledPayrollAppointments(): HasMany
+    {
+        return $this->payrollAppointments()
+            ->approved()
+            ->scheduled();
     }
 
     /*
@@ -511,9 +534,22 @@ class Appointment extends HrisModel
         return $this->department_fund_source_id !== null;
     }
 
-    public function hasCurrentPayrollApproval(): bool
+    /*
+    |--------------------------------------------------------------------------
+    | Local Payroll Appointment Helpers
+    |--------------------------------------------------------------------------
+    */
+
+    public function hasApprovedPayrollAppointment(): bool
     {
-        return $this->currentPayrollApprovals()->exists();
+        return $this->approvedPayrollAppointments()
+            ->exists();
+    }
+
+    public function hasActivePayrollAppointment(): bool
+    {
+        return $this->activePayrollAppointments()
+            ->exists();
     }
 
     /*

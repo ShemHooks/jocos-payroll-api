@@ -1,6 +1,9 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\HrisDetectionController;
+use App\Http\Controllers\HrisSyncRequestController;
+use App\Http\Controllers\HrisSynchronizationController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
@@ -93,7 +96,6 @@ Route::prefix('v1')->group(function () {
         // HRIS reference data
         // HRIS employee records
         // HRIS appointment records
-        // Synchronization requests
 
         /*
         |--------------------------------------------------------------------------
@@ -128,4 +130,91 @@ Route::prefix('v1')->group(function () {
         // Treasury exports
 
     });
+
+    /*
+    |--------------------------------------------------------------------------
+    | HRIS Detection
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('hris/detection')
+        ->middleware([
+            'auth:sanctum',
+            'account.active',
+            'password.changed',
+            'role:accounting',
+            'permission:hris.sync.view',
+        ])
+        ->controller(HrisDetectionController::class)
+        ->group(function () {
+
+            Route::get('/status', 'status')
+                ->name('hris.detection.status');
+
+            Route::get('/summary', 'summary')
+                ->name('hris.detection.summary');
+
+            Route::post('/preview', 'preview')
+                ->middleware([
+                    'permission:hris.sync.execute',
+                    'throttle:hris-detection-preview',
+                ])
+                ->name('hris.detection.preview');
+        });
+
+    /*
+    |--------------------------------------------------------------------------
+    | HRIS Synchronization Requests
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('hris/sync')
+        ->middleware([
+            'auth:sanctum',
+            'account.active',
+            'password.changed',
+            'role:accounting',
+            'permission:hris.sync.view',
+        ])
+        ->group(function () {
+
+            /*
+            |--------------------------------------------------------------------------
+            | Synchronization Queue
+            |--------------------------------------------------------------------------
+            */
+
+            Route::get('/requests', [
+                HrisSyncRequestController::class,
+                'index',
+            ])->name('hris.sync.requests.index');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Synchronization Execution
+            |--------------------------------------------------------------------------
+            */
+
+            Route::post('/requests/{id}/execute', [
+                HrisSynchronizationController::class,
+                'execute',
+            ])
+                ->whereNumber('id')
+                ->middleware('permission:hris.sync.execute')
+                ->name('hris.sync.requests.execute');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Synchronization Retry
+            |--------------------------------------------------------------------------
+            */
+
+            Route::post('/requests/{id}/retry', [
+                HrisSynchronizationController::class,
+                'retry',
+            ])
+                ->whereNumber('id')
+                ->middleware('permission:hris.sync.retry')
+                ->name('hris.sync.requests.retry');
+        });
 });

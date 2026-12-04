@@ -102,18 +102,41 @@ class User extends Authenticatable
         );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Local Appointment Relationships
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Appointment versions approved by this user.
+     */
     public function approvedAppointments(): HasMany
     {
         return $this->hasMany(
-            EmployeeAppointmentApproval::class,
+            Appointment::class,
             'approved_by'
         );
     }
 
-    public function revokedAppointmentApprovals(): HasMany
+    /**
+     * Appointment versions activated by this user.
+     */
+    public function activatedAppointments(): HasMany
     {
         return $this->hasMany(
-            EmployeeAppointmentApproval::class,
+            Appointment::class,
+            'activated_by'
+        );
+    }
+
+    /**
+     * Appointment versions revoked by this user.
+     */
+    public function revokedAppointments(): HasMany
+    {
+        return $this->hasMany(
+            Appointment::class,
             'revoked_by'
         );
     }
@@ -160,8 +183,9 @@ class User extends Authenticatable
     |--------------------------------------------------------------------------
     */
 
-    public function hasPermission(string|\BackedEnum $permission): bool
-    {
+    public function hasPermission(
+        string|\BackedEnum $permission
+    ): bool {
         if (!$this->is_active || $this->must_change_password) {
             return false;
         }
@@ -171,9 +195,15 @@ class User extends Authenticatable
             : $permission;
 
         return $this->roles()
-            ->whereHas('permissions', function ($query) use ($code) {
-                $query->where('permissions.code', $code);
-            })
+            ->whereHas(
+                'permissions',
+                function ($query) use ($code) {
+                    $query->where(
+                        'permissions.code',
+                        $code
+                    );
+                }
+            )
             ->exists();
     }
 
@@ -187,7 +217,8 @@ class User extends Authenticatable
             ->with('permissions')
             ->get()
             ->flatMap(
-                fn($role) => $role->permissions->pluck('code')
+                fn($role) =>
+                    $role->permissions->pluck('code')
             )
             ->unique()
             ->sort()

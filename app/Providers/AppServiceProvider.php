@@ -24,6 +24,17 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureRateLimiting();
+
+        RateLimiter::for(
+            'hris-detection-preview',
+            function (Request $request) {
+                return Limit::perMinute(1)
+                    ->by(
+                        $request->user()?->id
+                        ?? $request->ip()
+                    );
+            }
+        );
     }
 
     /**

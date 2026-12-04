@@ -2,15 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Hris\Employee as HrisEmployee;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use App\Models\Hris\Employee as HrisEmployee;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Employee extends Model
 {
     protected $connection = 'mariadb';
+
     protected $table = 'employees';
 
     public const PAYROLL_ACTIVE = 'active';
@@ -52,6 +53,15 @@ class Employee extends Model
     |--------------------------------------------------------------------------
     */
 
+    public function hrisEmployee(): BelongsTo
+    {
+        return $this->belongsTo(
+            HrisEmployee::class,
+            'hris_employee_id',
+            'id'
+        );
+    }
+
     public function syncRequests(): HasMany
     {
         return $this->hasMany(
@@ -60,19 +70,65 @@ class Employee extends Model
         );
     }
 
-    public function appointmentApprovals(): HasMany
+    /**
+     * All local appointment versions.
+     */
+    public function appointments(): HasMany
     {
         return $this->hasMany(
-            EmployeeAppointmentApproval::class,
+            Appointment::class,
             'employee_id'
         );
     }
 
-    public function currentAppointmentApprovals(): HasMany
+    /**
+     * Accounting-approved appointment versions.
+     */
+    public function approvedAppointments(): HasMany
     {
-        return $this->appointmentApprovals()
-            ->where('is_current', true)
-            ->where('status', 'approved');
+        return $this->appointments()
+            ->approved();
+    }
+
+    /**
+     * Latest approved appointment baseline
+     * used for HRIS change detection.
+     *
+     * Payroll activation is not required.
+     */
+    public function approvedBaselineAppointments(): HasMany
+    {
+        return $this->appointments()
+            ->approvedBaseline();
+    }
+
+    /**
+     * Appointments currently applicable to payroll.
+     */
+    public function activeAppointments(): HasMany
+    {
+        return $this->appointments()
+            ->active();
+    }
+
+    /**
+     * Approved appointments awaiting payroll activation.
+     */
+    public function scheduledAppointments(): HasMany
+    {
+        return $this->appointments()
+            ->approved()
+            ->scheduled();
+    }
+
+    /**
+     * Appointment versions eligible for historical
+     * payroll reference.
+     */
+    public function historicalAppointments(): HasMany
+    {
+        return $this->appointments()
+            ->historicalCandidates();
     }
 
     /*
@@ -167,16 +223,34 @@ class Employee extends Model
             return $query;
         }
 
-        return $query->where(function (Builder $query) use ($search) {
-            $query->where('employee_no', 'like', "%{$search}%")
-                ->orWhere('first_name', 'like', "%{$search}%")
-                ->orWhere('middle_name', 'like', "%{$search}%")
-                ->orWhere('last_name', 'like', "%{$search}%")
-                ->orWhereRaw(
-                    "CONCAT_WS(' ', first_name, middle_name, last_name, name_extension) LIKE ?",
-                    ["%{$search}%"]
-                );
-        });
+        return $query->where(
+            function (Builder $query) use ($search) {
+                $query->where(
+                    'employee_no',
+                    'like',
+                    "%{$search}%"
+                )
+                    ->orWhere(
+                        'first_name',
+                        'like',
+                        "%{$search}%"
+                    )
+                    ->orWhere(
+                        'middle_name',
+                        'like',
+                        "%{$search}%"
+                    )
+                    ->orWhere(
+                        'last_name',
+                        'like',
+                        "%{$search}%"
+                    )
+                    ->orWhereRaw(
+                        "CONCAT_WS(' ', first_name, middle_name, last_name, name_extension) LIKE ?",
+                        ["%{$search}%"]
+                    );
+            }
+        );
     }
 
     /*
@@ -215,17 +289,14 @@ class Employee extends Model
         return $this->sync_status === self::SYNC_FAILED;
     }
 
+    /**
+     * Basic employee-level payroll eligibility.
+     *
+     * Full payroll eligibility must also validate
+     * the applicable appointment and payroll period.
+     */
     public function passesBasicPayrollChecks(): bool
     {
         return $this->isActive() && $this->isSynced();
-    }
-
-    public function hrisEmployee(): BelongsTo
-    {
-        return $this->belongsTo(
-            HrisEmployee::class,
-            'hris_employee_id',
-            'id'
-        );
     }
 }

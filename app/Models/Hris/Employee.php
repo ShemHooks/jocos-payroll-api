@@ -222,4 +222,10 @@ class Employee extends HrisModel
                 $this->separation_date?->format('Y-m-d'),
         ];
     }
+
+    public function approvedBaselineAppointments(): HasMany
+    {
+        return $this->appointments()
+            ->approvedBaseline();
+    }
 }

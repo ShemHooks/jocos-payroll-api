@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class HrisSyncRequest extends Model
 {
     protected $connection = 'mariadb';
+
     protected $table = 'hris_sync_requests';
 
     /*
@@ -112,10 +113,14 @@ class HrisSyncRequest extends Model
         );
     }
 
-    public function appointmentApproval(): HasOne
+    /**
+     * Local appointment version produced by this
+     * synchronization request, if applicable.
+     */
+    public function appointment(): HasOne
     {
         return $this->hasOne(
-            EmployeeAppointmentApproval::class,
+            Appointment::class,
             'hris_sync_request_id'
         );
     }
