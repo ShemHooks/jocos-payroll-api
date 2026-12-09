@@ -7,6 +7,7 @@ use App\Models\Hris\Appointment as HrisAppointment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class HrisSyncRequest extends Model
@@ -58,6 +59,8 @@ class HrisSyncRequest extends Model
     protected $hidden = [
         'deduplication_key',
         'failure_reason',
+        'resolution_reason',
+        'resolution_remarks',
     ];
 
     protected function casts(): array
@@ -72,12 +75,15 @@ class HrisSyncRequest extends Model
 
             'reviewed_by' => 'integer',
             'approved_by' => 'integer',
+            'resolved_by' => 'integer',
+            'replacement_request_id' => 'integer',
 
             'detected_at' => 'datetime',
             'reviewed_at' => 'datetime',
             'approved_at' => 'datetime',
             'synced_at' => 'datetime',
             'last_sync_attempt_at' => 'datetime',
+            'resolved_at' => 'datetime',
 
             'sync_attempts' => 'integer',
         ];
@@ -114,6 +120,18 @@ class HrisSyncRequest extends Model
     }
 
     /**
+     * Accounting user responsible for resolving
+     * a stale approved or failed request.
+     */
+    public function resolver(): BelongsTo
+    {
+        return $this->belongsTo(
+            User::class,
+            'resolved_by'
+        );
+    }
+
+    /**
      * Local appointment version produced by this
      * synchronization request, if applicable.
      */
@@ -122,6 +140,37 @@ class HrisSyncRequest extends Model
         return $this->hasOne(
             Appointment::class,
             'hris_sync_request_id'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Request Resolution Relationships
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * The synchronization request that replaces
+     * this superseded request, when available.
+     */
+    public function replacementRequest(): BelongsTo
+    {
+        return $this->belongsTo(
+            self::class,
+            'replacement_request_id'
+        );
+    }
+
+    /**
+     * Previous synchronization requests replaced
+     * by this synchronization request.
+     */
+    public function replacedRequests(): HasMany
+    {
+        return $this->hasMany(
+            self::class,
+            'replacement_request_id',
+            'id'
         );
     }
 
@@ -240,6 +289,58 @@ class HrisSyncRequest extends Model
             self::STATUS_SYNCHRONIZING,
             self::STATUS_SYNC_FAILED,
         ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resolution Scopes
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Identify potential candidates for manual
+     * Accounting resolution.
+     *
+     * This does not establish HRIS source staleness.
+     */
+    public function scopeResolutionCandidates(
+        Builder $query
+    ): Builder {
+        return $query
+            ->whereIn('status', [
+                self::STATUS_APPROVED,
+                self::STATUS_SYNC_FAILED,
+            ])
+            ->whereNotNull('reviewed_by')
+            ->whereNotNull('reviewed_at')
+            ->whereNotNull('approved_by')
+            ->whereNotNull('approved_at')
+            ->whereNull('synced_at')
+            ->whereNull('resolved_by')
+            ->whereNull('resolved_at')
+            ->whereNull('resolution_reason')
+            ->whereNull('resolution_remarks')
+            ->whereNull('replacement_request_id');
+    }
+
+    /**
+     * Retrieve manually resolved synchronization
+     * requests with recorded resolution metadata.
+     */
+    public function scopeResolved(
+        Builder $query
+    ): Builder {
+        return $query
+            ->where(
+                'status',
+                self::STATUS_SUPERSEDED
+            )
+            ->whereNotNull('resolved_by')
+            ->whereNotNull('resolved_at')
+            ->whereNotNull('resolution_reason')
+            ->whereNotNull('resolution_remarks')
+            ->where('resolution_reason', '!=', '')
+            ->where('resolution_remarks', '!=', '');
     }
 
     /*
@@ -392,6 +493,47 @@ class HrisSyncRequest extends Model
             && $this->approved_at !== null;
     }
 
+    /**
+     * Determine whether the request is structurally
+     * eligible for manual Accounting resolution.
+     *
+     * Authorization, source freshness, and local
+     * synchronization integrity must be validated
+     * separately by the resolution service.
+     */
+    public function canBeResolved(): bool
+    {
+        return (
+            $this->isApproved()
+            || $this->hasSyncFailed()
+        )
+            && $this->reviewed_by !== null
+            && $this->reviewed_at !== null
+            && $this->approved_by !== null
+            && $this->approved_at !== null
+            && $this->synced_at === null
+            && !$this->hasResolutionMetadata()
+            && !$this->hasReplacementRequest();
+    }
+
+    /**
+     * Determine whether a request has been manually
+     * resolved by Accounting.
+     *
+     * Automatic supersession alone does not qualify
+     * as manual Accounting resolution.
+     */
+    public function isResolved(): bool
+    {
+        return $this->isSuperseded()
+            && $this->resolved_by !== null
+            && $this->resolved_at !== null
+            && is_string($this->resolution_reason)
+            && trim($this->resolution_reason) !== ''
+            && is_string($this->resolution_remarks)
+            && trim($this->resolution_remarks) !== '';
+    }
+
     public function isTerminal(): bool
     {
         return $this->isSynced()
@@ -429,6 +571,36 @@ class HrisSyncRequest extends Model
     {
         return is_string($this->source_hash)
             && hash_equals($this->source_hash, $hash);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resolution Helpers
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Check whether any manual resolution metadata
+     * has already been recorded.
+     *
+     * Partial metadata is also detected so that
+     * inconsistent records cannot be resolved again.
+     */
+    public function hasResolutionMetadata(): bool
+    {
+        return $this->resolved_by !== null
+            || $this->resolved_at !== null
+            || $this->resolution_reason !== null
+            || $this->resolution_remarks !== null;
+    }
+
+    /**
+     * Check whether a replacement reference
+     * has already been assigned.
+     */
+    public function hasReplacementRequest(): bool
+    {
+        return $this->replacement_request_id !== null;
     }
 
     /*

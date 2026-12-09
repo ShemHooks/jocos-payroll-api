@@ -3,26 +3,26 @@
 namespace App\Services\Hris;
 
 use App\Models\HrisSyncRequest;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use LogicException;
 
 class HrisStaleRequestService
 {
     private const SUPERSEDABLE_STATUSES = [
-        'pending',
-        'under_review',
-        'returned',
+        HrisSyncRequest::STATUS_PENDING,
+        HrisSyncRequest::STATUS_UNDER_REVIEW,
+        HrisSyncRequest::STATUS_RETURNED,
     ];
 
     private const PROTECTED_STATUSES = [
-        'approved',
-        'synchronizing',
-        'sync_failed',
+        HrisSyncRequest::STATUS_APPROVED,
+        HrisSyncRequest::STATUS_SYNCHRONIZING,
+        HrisSyncRequest::STATUS_SYNC_FAILED,
     ];
 
     private const TERMINAL_STATUSES = [
-        'synced',
-        'superseded',
+        HrisSyncRequest::STATUS_SYNCED,
+        HrisSyncRequest::STATUS_SUPERSEDED,
     ];
 
     private const SOURCE_CHANGE_REASONS = [
@@ -41,6 +41,9 @@ class HrisStaleRequestService
 
     /**
      * Inspect a synchronization request without writing.
+     *
+     * A supersede recommendation does not authorize
+     * standalone supersession.
      */
     public function inspect(
         HrisSyncRequest $request
@@ -121,10 +124,16 @@ class HrisStaleRequestService
     }
 
     /**
-     * Revalidate and supersede a stale request.
+     * Standalone stale request mutation is disabled.
      *
-     * Preserve the original snapshots, reviewer,
-     * approver, timestamps, and remarks.
+     * Automatic supersession must be coordinated
+     * with a compatible replacement request.
+     *
+     * Approved and failed requests require explicit
+     * Accounting resolution.
+     *
+     * @deprecated Use HrisRequestCoordinationService
+     *             or HrisStaleApprovalResolutionService.
      */
     public function process(
         int $requestId
@@ -135,46 +144,17 @@ class HrisStaleRequestService
             );
         }
 
-        return DB::connection('mariadb')->transaction(
-            function () use ($requestId) {
-                $request = HrisSyncRequest::query()
-                    ->whereKey($requestId)
-                    ->lockForUpdate()
-                    ->firstOrFail();
-
-                $result = $this->inspect($request);
-
-                if ($result['action'] !== 'supersede') {
-                    return $result;
-                }
-
-                $request->status = 'superseded';
-
-                $request->failure_reason =
-                    'STALE_SOURCE: ' . $result['reason'];
-
-                $request->save();
-
-                return [
-                    'request_id' => $request->id,
-
-                    'status' => $request->status,
-
-                    'action' => 'superseded',
-
-                    'reason' => $result['reason'],
-
-                    'requires_investigation' => true,
-                ];
-            },
-            3
+        throw new LogicException(
+            'Standalone stale request processing is disabled. '
+            . 'Use replacement coordination or authorized '
+            . 'Accounting resolution.'
         );
     }
 
     /**
-     * Inspect or process unresolved requests.
+     * Inspect unresolved synchronization requests.
      *
-     * Dry-run is enabled by default.
+     * This operation is strictly read-only.
      */
     public function scan(
         bool $dryRun = true,
@@ -186,8 +166,15 @@ class HrisStaleRequestService
             );
         }
 
+        if (!$dryRun) {
+            throw new LogicException(
+                'Standalone stale request execution is disabled. '
+                . 'Stale request scanning is read-only.'
+            );
+        }
+
         $summary = [
-            'dry_run' => $dryRun,
+            'dry_run' => true,
             'scanned' => 0,
             'unchanged' => 0,
             'would_supersede' => 0,
@@ -197,18 +184,19 @@ class HrisStaleRequestService
         ];
 
         $query = HrisSyncRequest::query()
-            ->whereIn('status', array_merge(
-                self::SUPERSEDABLE_STATUSES,
-                self::PROTECTED_STATUSES
-            ));
+            ->whereIn(
+                'status',
+                array_merge(
+                    self::SUPERSEDABLE_STATUSES,
+                    self::PROTECTED_STATUSES
+                )
+            );
 
         foreach (
             $query->lazyById($chunkSize)
             as $request
         ) {
-            $result = $dryRun
-                ? $this->inspect($request)
-                : $this->process((int) $request->id);
+            $result = $this->inspect($request);
 
             $summary['scanned']++;
 
@@ -219,14 +207,16 @@ class HrisStaleRequestService
                 'supersede' =>
                     $summary['would_supersede']++,
 
-                'superseded' =>
-                    $summary['superseded']++,
-
                 'blocked' =>
                     $summary['blocked']++,
 
                 'skipped' =>
                     $summary['skipped']++,
+
+                default =>
+                    throw new LogicException(
+                        'Unsupported stale inspection action.'
+                    ),
             };
         }
 

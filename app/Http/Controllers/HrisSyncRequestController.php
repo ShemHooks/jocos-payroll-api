@@ -2,14 +2,24 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Resources\HrisSyncRequestDetailResource;
 use App\Http\Resources\HrisSyncRequestResource;
 use App\Models\HrisSyncRequest;
+use App\Models\User;
+use App\Services\Hris\HrisSnapshotComparisonService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
+use LogicException;
 
 class HrisSyncRequestController extends Controller
 {
+    public function __construct(
+        private readonly HrisSnapshotComparisonService $comparisonService,
+    ) {
+    }
+
     /**
      * Display the HRIS synchronization request queue.
      */
@@ -113,5 +123,130 @@ class HrisSyncRequestController extends Controller
         return HrisSyncRequestResource::collection(
             $requests
         );
+    }
+
+    /**
+     * Display a detailed HRIS synchronization request.
+     *
+     * This endpoint is read-only and does not initiate
+     * review, approval, or synchronization.
+     */
+    public function show(
+        Request $request,
+        int $id
+    ): JsonResponse {
+        $user = $request->user();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Authorization
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            !$user instanceof User ||
+            !$user->isAccounting() ||
+            !$user->canAccessSystem() ||
+            !$user->hasPermission('hris.sync.view')
+        ) {
+            return response()->json([
+                'success' => false,
+
+                'message' =>
+                    'You are not authorized to view this synchronization request.',
+
+                'code' =>
+                    'HRIS_SYNC_FORBIDDEN',
+            ], 403);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validate Request Identifier
+        |--------------------------------------------------------------------------
+        */
+
+        if ($id < 1) {
+            return response()->json([
+                'success' => false,
+
+                'message' =>
+                    'Invalid synchronization request identifier.',
+
+                'code' =>
+                    'INVALID_SYNC_REQUEST_ID',
+            ], 422);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Retrieve Local Synchronization Request
+        |--------------------------------------------------------------------------
+        */
+
+        $syncRequest = HrisSyncRequest::query()
+            ->find($id);
+
+        if ($syncRequest === null) {
+            return response()->json([
+                'success' => false,
+
+                'message' =>
+                    'Synchronization request not found.',
+
+                'code' =>
+                    'HRIS_SYNC_REQUEST_NOT_FOUND',
+            ], 404);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Compare Stored Snapshots
+        |--------------------------------------------------------------------------
+        */
+
+        try {
+            $comparison = $this->comparisonService
+                ->compare($syncRequest);
+
+        } catch (LogicException $exception) {
+            /*
+             * Do not expose snapshot contents,
+             * raw exception messages, or source hashes.
+             */
+
+            return response()->json([
+                'success' => false,
+
+                'message' =>
+                    'The synchronization request contains invalid or inconsistent snapshot data.',
+
+                'code' =>
+                    'HRIS_SYNC_SNAPSHOT_INVALID',
+            ], 409);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Return Detailed Accounting Response
+        |--------------------------------------------------------------------------
+        */
+
+        $resource = new HrisSyncRequestDetailResource(
+            $syncRequest,
+            $comparison
+        );
+
+        return response()->json([
+            'success' => true,
+
+            'message' =>
+                'Synchronization request retrieved successfully.',
+
+            'data' => $resource->resolve($request),
+        ], 200)->header(
+                'Cache-Control',
+                'private, no-store'
+            );
     }
 }

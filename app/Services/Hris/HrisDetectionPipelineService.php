@@ -45,7 +45,13 @@ class HrisDetectionPipelineService
             'validated' => 0,
             'created' => 0,
             'existing' => 0,
+
+            /*
+             * Request coordination statistics.
+             */
             'superseded_requests' => 0,
+            'linked_resolutions' => 0,
+
             'investigations' => 0,
             'source_rejected' => 0,
             'candidates_with_data_issues' => 0,
@@ -117,8 +123,20 @@ class HrisDetectionPipelineService
                 $summary['existing']++;
             }
 
+            /*
+             * Aggregate automatic supersession results.
+             */
+
             $summary['superseded_requests'] +=
                 $result['superseded_requests'] ?? 0;
+
+            /*
+             * Aggregate manually resolved approvals
+             * linked to compatible replacement requests.
+             */
+
+            $summary['linked_resolutions'] +=
+                $result['linked_resolutions'] ?? 0;
         }
 
         /*
@@ -129,7 +147,10 @@ class HrisDetectionPipelineService
          *
          * Requests without replacements remain available
          * for Accounting investigation.
+         *
+         * Standalone stale inspection must remain read-only.
          */
+
         $summary['stale_requests'] =
             $this->staleRequestService->scan(
                 dryRun: true,
@@ -167,6 +188,13 @@ class HrisDetectionPipelineService
 
         return DB::connection('mariadb')->transaction(
             function () use ($candidate) {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Validate Candidate Source
+                |--------------------------------------------------------------------------
+                */
+
                 $validation = $this->validateCandidate(
                     $candidate
                 );
@@ -179,9 +207,11 @@ class HrisDetectionPipelineService
                 }
 
                 /*
-                 * Create or retrieve the synchronization
-                 * request using its unique event identity.
-                 */
+                |--------------------------------------------------------------------------
+                | Create or Retrieve Synchronization Request
+                |--------------------------------------------------------------------------
+                */
+
                 $request =
                     $this->syncRequestService->createPending(
                         requestType:
@@ -204,24 +234,32 @@ class HrisDetectionPipelineService
                     $request->wasRecentlyCreated;
 
                 /*
-                 * Coordinate unresolved requests belonging
-                 * to the same HRIS employee.
-                 *
-                 * Creation and supersession must belong
-                 * to the same local database transaction.
-                 */
+                |--------------------------------------------------------------------------
+                | Coordinate Replacement Requests
+                |--------------------------------------------------------------------------
+                |
+                | Automatic supersession and manual
+                | resolution linking must belong to
+                | the same local database transaction.
+                |
+                */
+
                 $coordination =
                     $this->coordinationService->coordinate(
                         $request
                     );
 
                 /*
-                 * Revalidate the replacement source
-                 * before committing local changes.
-                 *
-                 * If validation fails, both request creation
-                 * and stale request supersession roll back.
-                 */
+                |--------------------------------------------------------------------------
+                | Final HRIS Source Revalidation
+                |--------------------------------------------------------------------------
+                |
+                | If validation fails, request creation,
+                | automatic supersession and replacement
+                | linking must all roll back.
+                |
+                */
+
                 $validation = $this->validationService
                     ->validate($request);
 
@@ -231,6 +269,12 @@ class HrisDetectionPipelineService
                         . 'Transaction rolled back.'
                     );
                 }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Candidate Processing Result
+                |--------------------------------------------------------------------------
+                */
 
                 return [
                     'action' => $wasRecentlyCreated
@@ -246,6 +290,12 @@ class HrisDetectionPipelineService
 
                     'superseded_request_ids' =>
                         $coordination['request_ids'],
+
+                    'linked_resolutions' =>
+                        $coordination['linked_resolutions'],
+
+                    'linked_resolution_ids' =>
+                        $coordination['linked_resolution_ids'],
 
                     'reason' => null,
                 ];
@@ -286,6 +336,7 @@ class HrisDetectionPipelineService
         /*
          * This model is intentionally never saved.
          */
+
         $request = new HrisSyncRequest();
 
         $request->hris_employee_id =
@@ -306,14 +357,34 @@ class HrisDetectionPipelineService
         if (!$validation['valid']) {
             return [
                 'action' => 'source_rejected',
+
                 'request_id' => null,
+
+                'superseded_requests' => 0,
+
+                'superseded_request_ids' => [],
+
+                'linked_resolutions' => 0,
+
+                'linked_resolution_ids' => [],
+
                 'reason' => $validation['reason'],
             ];
         }
 
         return [
             'action' => 'validated',
+
             'request_id' => null,
+
+            'superseded_requests' => 0,
+
+            'superseded_request_ids' => [],
+
+            'linked_resolutions' => 0,
+
+            'linked_resolution_ids' => [],
+
             'reason' => null,
         ];
     }

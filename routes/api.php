@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\HrisDetectionController;
 use App\Http\Controllers\HrisSyncRequestController;
+use App\Http\Controllers\HrisRequestWorkflowController;
 use App\Http\Controllers\HrisSynchronizationController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
@@ -188,6 +189,86 @@ Route::prefix('v1')->group(function () {
                 HrisSyncRequestController::class,
                 'index',
             ])->name('hris.sync.requests.index');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Synchronization Request Details
+            |--------------------------------------------------------------------------
+            */
+
+            Route::get('/requests/{id}', [
+                HrisSyncRequestController::class,
+                'show',
+            ])
+                ->whereNumber('id')
+                ->name('hris.sync.requests.show');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Accounting Review
+            |--------------------------------------------------------------------------
+            */
+
+            Route::post('/requests/{id}/review', [
+                HrisRequestWorkflowController::class,
+                'review',
+            ])
+                ->whereNumber('id')
+                ->middleware('permission:hris.sync.review')
+                ->name('hris.sync.requests.review');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Accounting Approval
+            |--------------------------------------------------------------------------
+            */
+
+            Route::post('/requests/{id}/approve', [
+                HrisRequestWorkflowController::class,
+                'approve',
+            ])
+                ->whereNumber('id')
+                ->middleware([
+                    'permission:hris.sync.review',
+                    'permission:hris.sync.approve',
+                ])
+                ->name('hris.sync.requests.approve');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Return Request for Correction
+            |--------------------------------------------------------------------------
+            */
+
+            Route::post('/requests/{id}/return', [
+                HrisRequestWorkflowController::class,
+                'returnRequest',
+            ])
+                ->whereNumber('id')
+                ->middleware('permission:hris.sync.review')
+                ->name('hris.sync.requests.return');
+
+            /*
+            |--------------------------------------------------------------------------
+            | Stale Approval Resolution
+            |--------------------------------------------------------------------------
+            |
+            | The endpoint is registered but remains disabled
+            | at the controller level until replacement
+            | coordination safeguards are completed.
+            |
+            */
+
+            Route::post('/requests/{id}/resolve', [
+                HrisRequestWorkflowController::class,
+                'resolve',
+            ])
+                ->whereNumber('id')
+                ->middleware([
+                    'permission:hris.sync.review',
+                    'permission:hris.sync.approve',
+                ])
+                ->name('hris.sync.requests.resolve');
 
             /*
             |--------------------------------------------------------------------------
